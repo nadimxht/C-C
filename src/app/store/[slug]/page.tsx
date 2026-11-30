@@ -4,6 +4,7 @@ import { useEffect, useState, Suspense, useMemo, useRef } from "react";
 import { useParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { safeHttpUrl } from "@/lib/safe-url";
+import { PhoneNumberField } from "@/app/components/phone-number-field";
 import { toast } from "sonner";
 import {
   ShoppingBag,
@@ -30,6 +31,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Images,
+  Film,
+  ExternalLink,
 } from "lucide-react";
 
 interface BusinessSettings {
@@ -61,6 +64,7 @@ interface StoreProduct {
   collection?: string | null;
   image_url: string;
   images?: string[];
+  instagram_reel_url?: string | null;
 }
 
 interface CartItem extends StoreProduct {
@@ -105,16 +109,39 @@ function getProductImages(prod: StoreProduct): string[] {
     .filter((u): u is string => Boolean(u));
   return Array.from(new Set(valid));
 }
+
+function extractInstagramReel(rawUrl?: string | null): {
+  shortcode: string;
+  cleanUrl: string;
+  embedUrl: string;
+} | null {
+  if (!rawUrl) return null;
+  const match = rawUrl
+    .trim()
+    .match(
+      /^https?:\/\/(?:www\.|m\.)?instagram\.com\/(?:[A-Za-z0-9_.]+\/)?(reels?|p|tv)\/([A-Za-z0-9_-]+)/i
+    );
+  if (!match) return null;
+  const kind = match[1].toLowerCase() === "p" ? "p" : "reel";
+  const shortcode = match[2];
+  return {
+    shortcode,
+    cleanUrl: `https://www.instagram.com/${kind}/${shortcode}/`,
+    embedUrl: `https://www.instagram.com/${kind}/${shortcode}/embed/`,
+  };
+}
+
 function StoreLoading() {
   return (
     <div className="min-h-screen bg-slate-50 flex items-center justify-center">
       <div className="animate-pulse flex items-center gap-2 text-slate-500 text-xs font-semibold">
         <div className="w-4 h-4 rounded-full bg-slate-900 animate-bounce" />
-       {" Chargement de la boutique..."}
+        {" Chargement de la boutique..."}
       </div>
     </div>
   );
 }
+
 function StoreContent() {
   const supabase = createClient();
   const params = useParams();
@@ -131,10 +158,17 @@ function StoreContent() {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [cartHydrated, setCartHydrated] = useState(false);
   const [isCartOpen, setIsCartOpen] = useState(false);
+
+  // Quick-view modal & smooth carousel / Reel state
   const [selectedProduct, setSelectedProduct] = useState<StoreProduct | null>(
     null
   );
   const [activePhotoIdx, setActivePhotoIdx] = useState(0);
+  const [modalMediaTab, setModalMediaTab] = useState<"photos" | "reel">(
+    "photos"
+  );
+  const [swipeDeltaX, setSwipeDeltaX] = useState(0);
+  const [isSwiping, setIsSwiping] = useState(false);
   const modalTouchStartX = useRef<number | null>(null);
 
   const [clientName, setClientName] = useState("");
@@ -234,6 +268,50 @@ function StoreContent() {
       // ignore storage errors
     }
   }, [cart, cartHydrated, slug]);
+
+  // Keyboard navigation for photo carousel & closing quick-view
+  useEffect(() => {
+    if (!selectedProduct) return;
+    const imgs = getProductImages(selectedProduct);
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setSelectedProduct(null);
+      } else if (
+        modalMediaTab === "photos" &&
+        imgs.length > 1 &&
+        e.key === "ArrowRight"
+      ) {
+        setActivePhotoIdx((prev) => (prev + 1) % imgs.length);
+      } else if (
+        modalMediaTab === "photos" &&
+        imgs.length > 1 &&
+        e.key === "ArrowLeft"
+      ) {
+        setActivePhotoIdx((prev) => (prev - 1 + imgs.length) % imgs.length);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedProduct, modalMediaTab]);
+
+  function openProductModal(
+    prod: StoreProduct,
+    preferredTab?: "photos" | "reel"
+  ) {
+    const imgs = getProductImages(prod);
+    const hasReel = Boolean(extractInstagramReel(prod.instagram_reel_url));
+    setSelectedProduct(prod);
+    setActivePhotoIdx(0);
+    setSwipeDeltaX(0);
+    setIsSwiping(false);
+    if (preferredTab === "reel" && hasReel) {
+      setModalMediaTab("reel");
+    } else if (imgs.length === 0 && hasReel) {
+      setModalMediaTab("reel");
+    } else {
+      setModalMediaTab("photos");
+    }
+  }
 
   const collections = useMemo(() => {
     const cols = Array.from(
@@ -365,7 +443,10 @@ function StoreContent() {
         Number((cartSubtotal * (appliedPromo.discount_value / 100)).toFixed(2))
       );
     }
-    return Math.min(cartSubtotal, Number(appliedPromo.discount_value.toFixed(2)));
+    return Math.min(
+      cartSubtotal,
+      Number(appliedPromo.discount_value.toFixed(2))
+    );
   }, [appliedPromo, cartSubtotal]);
 
   const finalCartTotal = Math.max(
@@ -536,7 +617,7 @@ function StoreContent() {
   }
 
   if (loading) {
-    return <StoreLoading/>;
+    return <StoreLoading />;
   }
 
   if (!settings) {
@@ -582,9 +663,7 @@ function StoreContent() {
         <div className="relative z-10 max-w-6xl mx-auto space-y-4">
           {/* Top Bar */}
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-black/35 backdrop-blur-md border border-white/20 text-xs font-bold text-white shadow-sm">
-              
-            </span>
+            <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-black/35 backdrop-blur-md border border-white/20 text-xs font-bold text-white shadow-sm"></span>
 
             <div className="flex items-center gap-2">
               <button
@@ -628,7 +707,6 @@ function StoreContent() {
               </div>
 
               <div className="min-w-0 space-y-1">
-                
                 <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-white truncate">
                   {settings.name}
                 </h1>
@@ -689,8 +767,7 @@ function StoreContent() {
 
       {/* MAIN STOREFRONT */}
       <main className="max-w-6xl mx-auto px-3.5 sm:px-6 -mt-6 relative z-20 space-y-5">
-        {/* Search, Collections & Categories Toolbar */}
-       {/* Editorial Search & Filter Bar */}
+        {/* Editorial Search & Filter Bar */}
         <div className="bg-white/95 backdrop-blur-md p-3 sm:p-4 rounded-2xl border border-slate-200/80 shadow-lg shadow-slate-900/5 space-y-3">
           {/* Row 1: Collections Segmented Tabs + Search */}
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
@@ -824,6 +901,10 @@ function StoreContent() {
             {filteredProducts.map((prod) => {
               const cardImages = getProductImages(prod);
               const safeImg = cardImages[0];
+              const hoverImg = cardImages[1];
+              const hasReel = Boolean(
+                extractInstagramReel(prod.instagram_reel_url)
+              );
               const inCartItem = cart.find((c) => c.id === prod.id);
               const hasDescription = Boolean(
                 prod.description && prod.description.trim().length > 0
@@ -832,13 +913,10 @@ function StoreContent() {
               return (
                 <div
                   key={prod.id}
-                  className="bg-white rounded-2xl sm:rounded-3xl border border-slate-200/70 shadow-2xs overflow-hidden flex flex-col justify-between group hover:shadow-md transition"
+                  className="bg-white rounded-2xl sm:rounded-3xl border border-slate-200/70 shadow-2xs overflow-hidden flex flex-col justify-between group hover:shadow-md transition-all duration-300"
                 >
                   <div
-                    onClick={() => {
-                      setSelectedProduct(prod);
-                      setActivePhotoIdx(0);
-                    }}
+                    onClick={() => openProductModal(prod)}
                     className="cursor-pointer flex-1 flex flex-col"
                   >
                     {safeImg ? (
@@ -846,27 +924,59 @@ function StoreContent() {
                         <img
                           src={safeImg}
                           alt={prod.name}
-                          className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                          className="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-105"
                         />
+                        {hoverImg && (
+                          <img
+                            src={hoverImg}
+                            alt={`${prod.name} aperçu`}
+                            className="hidden sm:block absolute inset-0 w-full h-full object-cover opacity-0 group-hover:opacity-100 group-hover:scale-105 transition-all duration-500 ease-out"
+                          />
+                        )}
                         {prod.collection && (
-                          <span className="absolute top-2 right-2 bg-black/65 backdrop-blur-xs text-white text-[9px] font-bold px-2 py-0.5 rounded-full">
+                          <span className="absolute top-2 right-2 bg-black/65 backdrop-blur-xs text-white text-[9px] font-bold px-2 py-0.5 rounded-full z-10">
                             {prod.collection}
                           </span>
                         )}
                         {prod.stock <= 3 && (
-                          <span className="absolute top-2 left-2 bg-rose-500/95 backdrop-blur-xs text-white text-[9px] font-extrabold px-2 py-0.5 rounded-full uppercase tracking-wide shadow-sm">
+                          <span className="absolute top-2 left-2 bg-rose-500/95 backdrop-blur-xs text-white text-[9px] font-extrabold px-2 py-0.5 rounded-full uppercase tracking-wide shadow-sm z-10">
                             Plus que {prod.stock}
                           </span>
                         )}
-                        {cardImages.length > 1 && (
-                          <span className="absolute bottom-2 right-2 bg-black/65 backdrop-blur-xs text-white text-[9px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1">
-                            <Images size={10} /> {cardImages.length}
-                          </span>
-                        )}
+
+                        <div className="absolute bottom-2 right-2 flex items-center gap-1 z-10">
+                          {hasReel && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openProductModal(prod, "reel");
+                              }}
+                              className="bg-gradient-to-r from-pink-600 to-purple-600 hover:opacity-95 text-white text-[9px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1 shadow-sm cursor-pointer transition"
+                              title="Voir le Reel Instagram"
+                            >
+                              <Film size={10} /> Reel
+                            </button>
+                          )}
+                          {cardImages.length > 1 && (
+                            <span className="bg-black/65 backdrop-blur-xs text-white text-[9px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1">
+                              <Images size={10} /> {cardImages.length}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     ) : (
-                      <div className="aspect-square sm:aspect-[4/3] bg-slate-100 flex items-center justify-center text-slate-300 relative">
-                        <ShoppingBag size={28} />
+                      <div className="aspect-square sm:aspect-[4/3] bg-slate-100 flex flex-col items-center justify-center text-slate-300 relative gap-1">
+                        {hasReel ? (
+                          <div className="flex flex-col items-center gap-1.5 text-pink-600/80">
+                            <Film size={28} />
+                            <span className="text-[10px] font-bold">
+                              Voir le Reel
+                            </span>
+                          </div>
+                        ) : (
+                          <ShoppingBag size={28} />
+                        )}
                         {prod.collection && (
                           <span className="absolute top-2 right-2 bg-slate-800 text-white text-[9px] font-bold px-2 py-0.5 rounded-full">
                             {prod.collection}
@@ -909,7 +1019,7 @@ function StoreContent() {
                           aria-label="Diminuer la quantité"
                           className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-700 cursor-pointer"
                         >
-                          <Minus size={11} />
+                        <Minus size={11} />
                         </button>
                         <span className="text-[11px] sm:text-xs font-black w-5 text-center text-slate-900">
                           {inCartItem.quantity}
@@ -944,117 +1054,231 @@ function StoreContent() {
         )}
       </main>
 
-      {/* PRODUCT QUICK-VIEW MODAL WITH MULTI-PHOTO GALLERY */}
+      {/* PRODUCT QUICK-VIEW MODAL WITH SMOOTH PHOTO CAROUSEL & IG REEL */}
       {selectedProduct &&
         (() => {
           const modalImages = getProductImages(selectedProduct);
-          const currentPhoto = modalImages[activePhotoIdx] || modalImages[0];
+          const reel = extractInstagramReel(selectedProduct.instagram_reel_url);
+          const showPhotosTab =
+            modalMediaTab === "photos" || !reel;
 
           return (
             <div
               onClick={() => setSelectedProduct(null)}
-              className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center z-50 sm:p-4 animate-in fade-in duration-150"
+              className="fixed inset-0 bg-slate-900/65 backdrop-blur-xs flex items-end sm:items-center justify-center z-50 sm:p-4 animate-in fade-in duration-200"
             >
               <div
                 onClick={(e) => e.stopPropagation()}
                 className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-2xl animate-in slide-in-from-bottom duration-200 max-h-[92vh] overflow-y-auto"
               >
-                <div
-                  className="relative bg-slate-100 aspect-[4/3] select-none"
-                  onTouchStart={(e) => {
-                    modalTouchStartX.current = e.touches[0].clientX;
-                  }}
-                  onTouchEnd={(e) => {
-                    if (
-                      modalTouchStartX.current === null ||
-                      modalImages.length <= 1
-                    )
-                      return;
-                    const dx =
-                      e.changedTouches[0].clientX - modalTouchStartX.current;
-                    modalTouchStartX.current = null;
-                    if (dx < -45) {
-                      setActivePhotoIdx(
-                        (prev) => (prev + 1) % modalImages.length
-                      );
-                    } else if (dx > 45) {
-                      setActivePhotoIdx(
-                        (prev) =>
-                          (prev - 1 + modalImages.length) % modalImages.length
-                      );
-                    }
-                  }}
-                >
-                  {currentPhoto ? (
-                    <img
-                      src={currentPhoto}
-                      alt={`${selectedProduct.name} (${activePhotoIdx + 1}/${
-                        modalImages.length
-                      })`}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-slate-300">
-                      <ShoppingBag size={42} />
+                {/* MEDIA VIEWER */}
+                <div className="relative bg-slate-950 overflow-hidden select-none">
+                  {/* Switch Photos / Reel Instagram */}
+                  {reel && modalImages.length > 0 && (
+                    <div className="absolute top-3 left-3 z-20 inline-flex items-center gap-1 bg-black/55 backdrop-blur-md p-1 rounded-full border border-white/15">
+                      <button
+                        type="button"
+                        onClick={() => setModalMediaTab("photos")}
+                        className={`px-3 py-1 rounded-full text-[11px] font-bold flex items-center gap-1 transition-all duration-200 cursor-pointer ${
+                          showPhotosTab
+                            ? "bg-white text-slate-900 shadow-xs"
+                            : "text-white/85 hover:text-white"
+                        }`}
+                      >
+                        <Images size={12} /> Photos ({modalImages.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setModalMediaTab("reel")}
+                        className={`px-3 py-1 rounded-full text-[11px] font-bold flex items-center gap-1 transition-all duration-200 cursor-pointer ${
+                          !showPhotosTab
+                            ? "bg-gradient-to-r from-pink-500 to-purple-600 text-white shadow-xs"
+                            : "text-white/85 hover:text-white"
+                        }`}
+                      >
+                        <Film size={12} /> Reel
+                      </button>
                     </div>
                   )}
 
+                  {/* Bouton fermer */}
                   <button
                     type="button"
                     onClick={() => setSelectedProduct(null)}
                     aria-label="Fermer"
-                    className="absolute top-3 right-3 w-8 h-8 rounded-full bg-black/50 text-white backdrop-blur-md flex items-center justify-center cursor-pointer hover:bg-black/70 transition z-10"
+                    className="absolute top-3 right-3 w-8 h-8 rounded-full bg-black/55 text-white backdrop-blur-md flex items-center justify-center cursor-pointer hover:bg-black/75 transition z-20 border border-white/15"
                   >
                     <X size={16} />
                   </button>
 
-                  {modalImages.length > 1 && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setActivePhotoIdx(
-                            (prev) =>
-                              (prev - 1 + modalImages.length) %
-                              modalImages.length
-                          )
+                  {showPhotosTab ? (
+                    <div
+                      className="relative bg-slate-100 aspect-[4/3] overflow-hidden touch-pan-y"
+                      onTouchStart={(e) => {
+                        if (modalImages.length <= 1) return;
+                        modalTouchStartX.current = e.touches[0].clientX;
+                        setIsSwiping(true);
+                      }}
+                      onTouchMove={(e) => {
+                        if (
+                          modalTouchStartX.current === null ||
+                          modalImages.length <= 1
+                        )
+                          return;
+                        let dx =
+                          e.touches[0].clientX - modalTouchStartX.current;
+                        if (
+                          (activePhotoIdx === 0 && dx > 0) ||
+                          (activePhotoIdx === modalImages.length - 1 && dx < 0)
+                        ) {
+                          dx = dx * 0.35;
                         }
-                        aria-label="Photo précédente"
-                        className="absolute left-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/50 text-white backdrop-blur-md flex items-center justify-center hover:bg-black/70 cursor-pointer transition"
-                      >
-                        <ChevronLeft size={16} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setActivePhotoIdx(
-                            (prev) => (prev + 1) % modalImages.length
-                          )
+                        setSwipeDeltaX(dx);
+                      }}
+                      onTouchEnd={() => {
+                        if (
+                          modalTouchStartX.current === null ||
+                          modalImages.length <= 1
+                        ) {
+                          setIsSwiping(false);
+                          setSwipeDeltaX(0);
+                          return;
                         }
-                        aria-label="Photo suivante"
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/50 text-white backdrop-blur-md flex items-center justify-center hover:bg-black/70 cursor-pointer transition"
-                      >
-                        <ChevronLeft size={16} />
-                      </button>
+                        const dx = swipeDeltaX;
+                        modalTouchStartX.current = null;
+                        setIsSwiping(false);
+                        setSwipeDeltaX(0);
+                        if (dx < -45 && activePhotoIdx < modalImages.length - 1) {
+                          setActivePhotoIdx((prev) => prev + 1);
+                        } else if (dx > 45 && activePhotoIdx > 0) {
+                          setActivePhotoIdx((prev) => prev - 1);
+                        }
+                      }}
+                    >
+                      {modalImages.length > 0 ? (
+                        <div
+                          className="flex h-full w-full will-change-transform"
+                          style={{
+                            transform: `translate3d(calc(-${
+                              activePhotoIdx * 100
+                            }% + ${swipeDeltaX}px), 0, 0)`,
+                            transition: isSwiping
+                              ? "none"
+                              : "transform 420ms cubic-bezier(0.22, 1, 0.36, 1)",
+                          }}
+                        >
+                          {modalImages.map((imgUrl, idx) => (
+                            <div
+                              key={`${imgUrl}-${idx}`}
+                              className="w-full h-full shrink-0"
+                            >
+                              <img
+                                src={imgUrl}
+                                alt={`${selectedProduct.name} (${idx + 1}/${
+                                  modalImages.length
+                                })`}
+                                draggable={false}
+                                className="w-full h-full object-cover"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-slate-300">
+                          <ShoppingBag size={42} />
+                        </div>
+                      )}
 
-                      <span className="absolute bottom-2.5 right-3 bg-black/60 backdrop-blur-xs text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full">
-                        {activePhotoIdx + 1} / {modalImages.length}
-                      </span>
-                    </>
+                      {modalImages.length > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setActivePhotoIdx(
+                                (prev) =>
+                                  (prev - 1 + modalImages.length) %
+                                  modalImages.length
+                              )
+                            }
+                            aria-label="Photo précédente"
+                            className="absolute left-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/45 text-white backdrop-blur-md flex items-center justify-center hover:bg-black/70 active:scale-95 cursor-pointer transition z-10"
+                          >
+                            <ChevronLeft size={16} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setActivePhotoIdx(
+                                (prev) => (prev + 1) % modalImages.length
+                              )
+                            }
+                            aria-label="Photo suivante"
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/45 text-white backdrop-blur-md flex items-center justify-center hover:bg-black/70 active:scale-95 cursor-pointer transition z-10"
+                          >
+                            <ChevronRight size={16} />
+                          </button>
+
+                          {/* Dots indicateurs animés */}
+                          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-black/35 backdrop-blur-md px-2.5 py-1.5 rounded-full z-10">
+                            {modalImages.map((_, idx) => (
+                              <button
+                                key={idx}
+                                type="button"
+                                onClick={() => setActivePhotoIdx(idx)}
+                                aria-label={`Aller à la photo ${idx + 1}`}
+                                className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
+                                  activePhotoIdx === idx
+                                    ? "w-5 bg-white"
+                                    : "w-1.5 bg-white/50 hover:bg-white/80"
+                                }`}
+                              />
+                            ))}
+                          </div>
+
+                          <span className="absolute bottom-3 right-3 bg-black/55 backdrop-blur-xs text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full z-10">
+                            {activePhotoIdx + 1} / {modalImages.length}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  ) : (
+                    /* VUE INSTAGRAM REEL */
+                    reel && (
+                      <div className="bg-slate-950 flex flex-col items-center justify-center pt-12 pb-3 px-3 animate-in fade-in duration-300">
+                        <div className="w-full max-w-[320px] rounded-2xl overflow-hidden bg-white shadow-xl">
+                          <iframe
+                            src={reel.embedUrl}
+                            className="w-full h-[420px] border-0"
+                            allow="autoplay; clipboard-write; encrypted-media; picture-in-picture; web-share"
+                            loading="lazy"
+                            title={`Reel Instagram - ${selectedProduct.name}`}
+                          />
+                        </div>
+                        <a
+                          href={reel.cleanUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="mt-2.5 inline-flex items-center gap-1.5 text-[11px] font-bold text-white/80 hover:text-white transition"
+                        >
+                          Ouvrir ce Reel sur Instagram <ExternalLink size={12} />
+                        </a>
+                      </div>
+                    )
                   )}
                 </div>
 
-                {modalImages.length > 1 && (
+                {/* Miniatures fluides */}
+                {showPhotosTab && modalImages.length > 1 && (
                   <div className="flex items-center gap-2 px-5 pt-3 overflow-x-auto no-scrollbar">
                     {modalImages.map((thumbUrl, idx) => (
                       <button
                         key={`${thumbUrl}-${idx}`}
                         type="button"
                         onClick={() => setActivePhotoIdx(idx)}
-                        className={`w-14 h-14 rounded-xl overflow-hidden border-2 shrink-0 cursor-pointer transition ${
+                        className={`w-14 h-14 rounded-xl overflow-hidden border-2 shrink-0 cursor-pointer transition-all duration-200 ${
                           activePhotoIdx === idx
-                            ? "scale-105 shadow-sm"
-                            : "border-transparent opacity-65 hover:opacity-100"
+                            ? "scale-105 shadow-sm opacity-100"
+                            : "border-transparent opacity-55 hover:opacity-95"
                         }`}
                         style={
                           activePhotoIdx === idx
@@ -1116,7 +1340,7 @@ function StoreContent() {
                       setSelectedProduct(null);
                     }}
                     style={{ backgroundColor: primaryColor }}
-                    className="w-full text-white py-3.5 rounded-2xl text-xs font-bold shadow-md hover:opacity-95 transition flex items-center justify-center gap-2 cursor-pointer"
+                    className="w-full text-white py-3.5 rounded-2xl text-xs font-bold shadow-md hover:opacity-95 active:scale-[0.99] transition flex items-center justify-center gap-2 cursor-pointer"
                   >
                     Ajouter au panier <Plus size={15} />
                   </button>
@@ -1202,18 +1426,15 @@ function StoreContent() {
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                  Téléphone utilisé lors de la commande *
-                </label>
-                <input
-                  type="tel"
-                  value={trackingPhone}
-                  onChange={(e) => setTrackingPhone(e.target.value)}
-                  placeholder="+216..."
-                  className="w-full bg-slate-50 border border-slate-200 px-3.5 py-2.5 rounded-xl text-xs font-medium text-slate-900 focus:outline-none focus:bg-white focus:border-slate-400"
-                  required
-                />
-              </div>
+  <label className="block text-[11px] font-bold text-slate-600 mb-1">
+    Téléphone utilisé lors de la commande *
+  </label>
+  <PhoneNumberField
+    value={trackingPhone}
+    onChange={setTrackingPhone}
+    required
+  />
+</div>
 
               <button
                 type="submit"
@@ -1479,7 +1700,6 @@ function StoreContent() {
                   </div>
                 )}
 
-                {/* Code Promo Input */}
                 <div className="space-y-1.5">
                   <label className="block text-[11px] font-bold text-slate-600">
                     Code promo (Optionnel)
@@ -1545,18 +1765,16 @@ function StoreContent() {
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                    Téléphone *
-                  </label>
-                  <input
-                    type="tel"
-                    value={clientPhone}
-                    onChange={(e) => setClientPhone(e.target.value)}
-                    placeholder="ex: +216..."
-                    className="w-full border border-slate-200 bg-slate-50 p-3 rounded-xl text-xs font-medium text-slate-900 focus:outline-none focus:bg-white focus:border-slate-400"
-                    required
-                  />
-                </div>
+  <label className="block text-[11px] font-bold text-slate-600 mb-1">
+    Téléphone *
+  </label>
+  <PhoneNumberField
+    value={clientPhone}
+    onChange={setClientPhone}
+    required
+    inputClassName="p-3"
+  />
+</div>
 
                 <div className="bg-emerald-50/70 border border-emerald-200/70 rounded-xl p-2.5 flex items-center gap-2 text-[11px] text-emerald-900">
                   <CreditCard size={14} className="text-emerald-600 shrink-0" />
@@ -1625,11 +1843,7 @@ function StoreContent() {
 
 export default function PublicStorePage() {
   return (
-    <Suspense
-      fallback={
-        <StoreLoading />
-      }
-    >
+    <Suspense fallback={<StoreLoading />}>
       <StoreContent />
     </Suspense>
   );
